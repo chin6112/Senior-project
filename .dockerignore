@@ -1,0 +1,19 @@
+# Docker configuration
+.Docker
+docker-compose.override.yml
+*.log
+
+# Docker build cache
+.docker/
+
+# Container runtime
+.container-id
+.container-name
+
+# Volume mounts
+/data/uploads/
+/data/temp/
+
+# Database files in docker
+dq_history.db-wal
+dq_history.db-shm
