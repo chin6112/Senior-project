@@ -1,5 +1,9 @@
 # Order CSV Quality Monitor
 
+[![CI - Tests & Linting](https://github.com/chin6112/Senior-project/actions/workflows/tests.yml/badge.svg)](https://github.com/chin6112/Senior-project/actions/workflows/tests.yml)
+[![Coverage Status](https://codecov.io/gh/chin6112/Senior-project/branch/main/graph/badge.svg)](https://codecov.io/gh/chin6112/Senior-project)
+[![Code Quality](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/downloads/release/python-311/)
+
 A production-grade data quality monitoring system that validates order CSV files for completeness, uniqueness, and data integrity. It tracks validation results over time and provides historical trend analysis.
 
 **Live Demo:** (Deploy to Streamlit Cloud — see Deployment section below)
@@ -14,6 +18,7 @@ A production-grade data quality monitoring system that validates order CSV files
 - **Severity levels**: Distinguish between critical and warning-level issues
 - **Measurable accuracy**: Dual evaluation (standard test set + edge cases)
 - **Test coverage**: Full pytest suite for validation logic
+- **Production-ready**: Docker, Heroku, monitoring, CI/CD, error tracking
 
 ## Evaluation Results
 

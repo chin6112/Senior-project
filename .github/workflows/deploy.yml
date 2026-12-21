@@ -1,0 +1,148 @@
+name: CD - Build & Deploy
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_run:
+    workflows: ["CI - Tests & Linting"]
+    types:
+      - completed
+
+jobs:
+  build-docker:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+        if: secrets.DOCKER_USERNAME != ''
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          push: false
+          tags: local/dq-validator:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'local/dq-validator:latest'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+        continue-on-error: true
+
+      - name: Upload Trivy results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+        if: always()
+        continue-on-error: true
+
+      - name: Upload Docker build logs
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: docker-build-logs
+          path: .
+
+  performance-test:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run performance benchmarks
+        run: |
+          python -c "
+          import time
+          import pandas as pd
+          from dq.service import ValidationService
+          
+          print('Running performance benchmarks...')
+          
+          # Create test data
+          df = pd.DataFrame({
+              'order_id': range(1, 1001),
+              'order_date': pd.date_range('2024-01-01', periods=1000),
+              'amount': [100 + i for i in range(1000)]
+          })
+          
+          csv_data = df.to_csv(index=False)
+          
+          # Benchmark validation
+          service = ValidationService()
+          
+          start = time.time()
+          result = service.process_file(csv_data.encode(), 'benchmark.csv')
+          duration = time.time() - start
+          
+          print(f'Processed {result[\"data\"][\"rows_checked\"]} rows in {duration:.2f}s')
+          print(f'Throughput: {result[\"data\"][\"rows_checked\"] / duration:.0f} rows/sec')
+          
+          service.close()
+          "
+        continue-on-error: true
+
+  documentation:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Check documentation completeness
+        run: |
+          echo "Checking documentation files..."
+          
+          required_files=(
+            "README.md"
+            "docs/MONITORING.md"
+            "docs/API_DOCUMENTATION.md"
+            "docs/ARCHITECTURE.md"
+          )
+          
+          for file in "${required_files[@]}"; do
+            if [ -f "$file" ]; then
+              echo "✓ $file found"
+            else
+              echo "✗ $file missing"
+              exit 1
+            fi
+          done
+        continue-on-error: true
+
+      - name: Generate documentation stats
+        run: |
+          echo "Documentation Statistics:"
+          wc -l README.md docs/*.md | tail -1
+        continue-on-error: true

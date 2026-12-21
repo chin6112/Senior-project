@@ -1,0 +1,90 @@
+name: Scheduled Checks
+
+on:
+  schedule:
+    # Run every day at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  dependency-check:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Check for outdated dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pip-audit
+          
+          echo "Checking for security vulnerabilities in dependencies..."
+          pip-audit || true
+        continue-on-error: true
+
+      - name: Check Python versions
+        run: |
+          python --version
+          echo "Requirements: Python 3.11+"
+        continue-on-error: true
+
+  health-check:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Health check - Import all modules
+        run: |
+          python -c "
+          import sys
+          modules = ['dq.service', 'dq.anomaly', 'dq.export', 'dq.batch', 'dq.webhook', 'dq.cache', 'dq.async_tasks', 'dq.monitoring', 'dq.logging_config']
+          
+          print('Checking module imports...')
+          for module in modules:
+              try:
+                  __import__(module)
+                  print(f'✓ {module}')
+              except ImportError as e:
+                  print(f'✗ {module}: {e}')
+                  sys.exit(1)
+          
+          print('All modules imported successfully!')
+          "
+        continue-on-error: false
+
+  disk-usage:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check repository size
+        run: |
+          du -sh . | head -1
+          echo ""
+          echo "Largest files/directories:"
+          du -sh ./* | sort -hr | head -10
+        continue-on-error: true
+
+      - name: Check for large files
+        run: |
+          echo "Files larger than 10MB:"
+          find . -type f -size +10M ! -path './.git/*' ! -path './.venv/*' -exec ls -lh {} \;
+        continue-on-error: true
