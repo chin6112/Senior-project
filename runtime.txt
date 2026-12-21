@@ -1,0 +1,4 @@
+# Runtime for Heroku
+# Specifies Python version and architecture
+
+python-3.11.9
