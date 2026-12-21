@@ -1,0 +1,91 @@
+services:
+  # Streamlit Dashboard
+  streamlit:
+    build: .
+    container_name: dq-streamlit
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+      - ./dq_history.db:/app/dq_history.db
+    environment:
+      - STREAMLIT_SERVER_PORT=8501
+      - STREAMLIT_SERVER_ADDRESS=0.0.0.0
+      - REDIS_HOST=redis
+      - PYTHONUNBUFFERED=1
+    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
+    networks:
+      - dq-network
+    depends_on:
+      - api
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # FastAPI Server
+  api:
+    build: .
+    container_name: dq-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+      - ./dq_history.db:/app/dq_history.db
+    environment:
+      - PYTHONUNBUFFERED=1
+      - REDIS_HOST=redis
+    command: python app.py run_api
+    networks:
+      - dq-network
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: dq-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --requirepass dq_redis_password
+    networks:
+      - dq-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Optional: SQLite Browser (for debugging)
+  sqlite-web:
+    image: coleifer/sqlite-web:latest
+    container_name: dq-sqlite-web
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dq_history.db:/data/dq_history.db
+    command: /data/dq_history.db
+    networks:
+      - dq-network
+    depends_on:
+      - streamlit
+
+networks:
+  dq-network:
+    driver: bridge
+
+volumes:
+  redis_data:
