@@ -1,7 +1,22 @@
+import os
 import pandas as pd
 import streamlit as st
 from dq.service import ValidationService
 from dq.store import connect, history
+from dq.logging_config import configure_logging, get_logger, PerformanceLogger
+from dq.monitoring import get_monitor
+import time
+
+# Initialize monitoring and logging
+configure_logging(
+    log_level=os.getenv("LOG_LEVEL", "INFO"),
+    log_file=os.getenv("LOG_FILE", "logs/app.log"),
+    json_format=True,
+)
+
+monitor = get_monitor()
+logger = get_logger("streamlit_app")
+perf_logger = PerformanceLogger("streamlit_app")
 
 
 RULE_LABELS = {
@@ -36,59 +51,118 @@ with tab1:
     if uploaded_file is None:
         st.info("Choose a CSV file to begin.")
     else:
+        start_time = time.time()
         service = ValidationService()
-        result = service.process_file(uploaded_file.getvalue(), uploaded_file.name)
-        service.close()
+        
+        try:
+            monitor.add_breadcrumb(
+                message="File validation started",
+                category="file_upload",
+                filename=uploaded_file.name,
+                size_bytes=uploaded_file.size,
+            )
+            
+            result = service.process_file(uploaded_file.getvalue(), uploaded_file.name)
+            service.close()
 
-        if not result["success"]:
-            st.error(result["error"])
-        else:
-            data = result["data"]
-            status = data["status"]
-            failures = data["failures"]
-
-            st.subheader(f"{STATUS_COLORS.get(status, '❓')} Status: {status}")
-            if data["dataset"] == "generic":
-                st.caption("Not an orders file: rules were inferred from the file's own columns.")
-                with st.expander("Column profile and inferred rules", expanded=True):
-                    st.dataframe(data["profile"], hide_index=True, use_container_width=True)
-
-            first, second, third = st.columns(3)
-            first.metric("Rows checked", data["rows_checked"])
-            second.metric("Rows with issues", data["rows_failed"])
-            third.metric("Critical failures", data["critical_count"])
-
-            if failures.empty:
-                st.success("All rows passed the checks.")
+            if not result["success"]:
+                st.error(result["error"])
+                duration_ms = (time.time() - start_time) * 1000
+                perf_logger.log_file_processing(
+                    filename=uploaded_file.name,
+                    rows=0,
+                    duration_ms=duration_ms,
+                    status="failed",
+                    error=result["error"],
+                )
+                logger.error(
+                    f"File validation failed: {result['error']}",
+                    filename=uploaded_file.name,
+                )
             else:
-                if status == "FAIL":
-                    st.error("❌ File contains critical issues. Review and fix before processing.")
-                elif status == "WARN":
-                    st.warning("⚠️ File has issues. Review the details below.")
-
-                st.subheader("Failures by rule")
-                rule_counts = failures.groupby("rule").size().sort_values(ascending=False)
-                st.bar_chart(rule_counts)
-
-                st.subheader("Rows to review")
-                display_failures = failures.copy()
-                display_failures["rule"] = display_failures["rule"].map(RULE_LABELS).fillna(display_failures["rule"])
-                st.dataframe(
-                    display_failures.sort_values(["csv_row", "rule"]).head(MAX_DISPLAY_ROWS),
-                    hide_index=True,
-                    use_container_width=True
+                data = result["data"]
+                status = data["status"]
+                failures = data["failures"]
+                
+                duration_ms = (time.time() - start_time) * 1000
+                perf_logger.log_file_processing(
+                    filename=uploaded_file.name,
+                    rows=data["rows_checked"],
+                    duration_ms=duration_ms,
+                    status="success",
                 )
-                if len(display_failures) > MAX_DISPLAY_ROWS:
-                    st.caption(f"Showing first {MAX_DISPLAY_ROWS:,} of {len(display_failures):,} failures; download the report for all.")
-
-                st.download_button(
-                    "Download failure report",
-                    data=failures.to_csv(index=False).encode("utf-8"),
-                    file_name="order_quality_failures.csv",
-                    mime="text/csv",
+                logger.info(
+                    f"File validation complete",
+                    filename=uploaded_file.name,
+                    rows=data["rows_checked"],
+                    status=status,
+                    duration_ms=round(duration_ms, 2),
                 )
 
-            st.caption("CSV row numbers count the header as row 1; quoted multiline records may shift physical line numbers.")
+                st.subheader(f"{STATUS_COLORS.get(status, '❓')} Status: {status}")
+                if data["dataset"] == "generic":
+                    st.caption("Not an orders file: rules were inferred from the file's own columns.")
+                    with st.expander("Column profile and inferred rules", expanded=True):
+                        st.dataframe(data["profile"], hide_index=True, use_container_width=True)
+
+                first, second, third = st.columns(3)
+                first.metric("Rows checked", data["rows_checked"])
+                second.metric("Rows with issues", data["rows_failed"])
+                third.metric("Critical failures", data["critical_count"])
+
+                if failures.empty:
+                    st.success("All rows passed the checks.")
+                else:
+                    if status == "FAIL":
+                        st.error("❌ File contains critical issues. Review and fix before processing.")
+                    elif status == "WARN":
+                        st.warning("⚠️ File has issues. Review the details below.")
+
+                    st.subheader("Failures by rule")
+                    rule_counts = failures.groupby("rule").size().sort_values(ascending=False)
+                    st.bar_chart(rule_counts)
+
+                    st.subheader("Rows to review")
+                    display_failures = failures.copy()
+                    display_failures["rule"] = display_failures["rule"].map(RULE_LABELS).fillna(display_failures["rule"])
+                    st.dataframe(
+                        display_failures.sort_values(["csv_row", "rule"]).head(MAX_DISPLAY_ROWS),
+                        hide_index=True,
+                        use_container_width=True
+                    )
+                    if len(display_failures) > MAX_DISPLAY_ROWS:
+                        st.caption(f"Showing first {MAX_DISPLAY_ROWS:,} of {len(display_failures):,} failures; download the report for all.")
+
+                    st.download_button(
+                        "Download failure report",
+                        data=failures.to_csv(index=False).encode("utf-8"),
+                        file_name="order_quality_failures.csv",
+                        mime="text/csv",
+                    )
+
+                st.caption("CSV row numbers count the header as row 1; quoted multiline records may shift physical line numbers.")
+        except Exception as e:
+            duration_ms = (time.time() - start_time) * 1000
+            monitor.capture_exception(
+                e,
+                filename=uploaded_file.name,
+                operation="file_validation",
+            )
+            perf_logger.log_file_processing(
+                filename=uploaded_file.name,
+                rows=0,
+                duration_ms=duration_ms,
+                status="error",
+                error=str(e),
+            )
+            logger.error(
+                f"Exception during file validation: {str(e)}",
+                filename=uploaded_file.name,
+                error_type=type(e).__name__,
+            )
+            st.error(f"An error occurred: {str(e)}")
+            if service:
+                service.close()
 
 with tab2:
     st.subheader("Monitoring History")
